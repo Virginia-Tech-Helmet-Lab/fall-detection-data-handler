@@ -73,11 +73,15 @@ class Video(Base):
     filename = mapped_column(String(255))
     resolution = mapped_column(String(50))
     framerate = mapped_column(Float)
+    n_frames = mapped_column(Integer)                         # cv2 decode count of the source (== pose frame count)
     duration = mapped_column(Float)
     import_date = mapped_column(DateTime, default=datetime.utcnow)
     normalization_settings = mapped_column(JSON)
     status = mapped_column(String(20), nullable=True, default='pending')
-    is_completed = mapped_column(Boolean, default=False, nullable=False)
+    is_completed = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    notes = mapped_column(Text)                               # free-text note about this video
+    # server_default so rows inserted outside the ORM (scripts, imports) get a value too
+    flagged = mapped_column(Boolean, default=False, server_default="0", nullable=False)   # needs a second look
 
     project_id = mapped_column(Integer, ForeignKey('projects.project_id'))
     project = relationship('Project', back_populates='videos')
@@ -99,6 +103,13 @@ class TemporalAnnotation(Base):
     start_frame = mapped_column(Integer, nullable=True)
     end_frame = mapped_column(Integer, nullable=True)
     label = mapped_column(String(50), nullable=False)
+    confidence = mapped_column(String(20))                    # 'certain' | 'uncertain'
+    notes = mapped_column(Text)
+    fps = mapped_column(Float)                                # frame rate used to derive times from frames
+    # For contacts / per-fall markers: the 'Fall' annotation (range) this label belongs to.
+    fall_id = mapped_column(Integer, ForeignKey('temporal_annotations.annotation_id'), nullable=True)
+    # If the server moved a single-frame label back to the first frame of a repeated picture.
+    snapped_from = mapped_column(Integer, nullable=True)
     annotator_name = mapped_column(String(100))
     created_at = mapped_column(DateTime, default=datetime.utcnow)
 
@@ -114,5 +125,10 @@ class BoundingBoxAnnotation(Base):
     width = mapped_column(Float)
     height = mapped_column(Float)
     part_label = mapped_column(String(50))
+    # 'source_pixels' = x/y/width/height in pixels of the source video frame (origin top-left).
+    # NULL = legacy box drawn before 2026-09-22 in screen/display pixels (not usable).
+    coordinate_space = mapped_column(String(20))
+    # The contact label this box belongs to (label + box are created together via POST /api/contacts).
+    temporal_annotation_id = mapped_column(Integer, ForeignKey('temporal_annotations.annotation_id'), nullable=True)
     annotator_name = mapped_column(String(100))
     created_at = mapped_column(DateTime, default=datetime.utcnow)

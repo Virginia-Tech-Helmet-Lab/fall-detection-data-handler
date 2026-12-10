@@ -28,7 +28,7 @@ const DataExport = () => {
 
     const fetchStats = async () => {
         try {
-            const response = await apiClient.get('/api/export/stats');
+            const response = await apiClient.get(`/api/export/stats${currentProject?.project_id ? `?project_id=${currentProject.project_id}` : ''}`);
             setExportStats(response.data);
         } catch (error) {
             console.error('Error fetching stats:', error);
@@ -69,7 +69,7 @@ const DataExport = () => {
         try {
             const response = await apiClient.post('/api/export', {
                 format: 'json',
-                options: { onlyConfirmed: false },
+                options: { onlyConfirmed: false, project_id: currentProject?.project_id },
             });
             const blob = new Blob([JSON.stringify(response.data, null, 2)], { type: 'application/json' });
             const url = window.URL.createObjectURL(blob);
@@ -90,7 +90,7 @@ const DataExport = () => {
         try {
             const response = await apiClient.post('/api/export', {
                 format: 'csv',
-                options: { onlyConfirmed: false },
+                options: { onlyConfirmed: false, project_id: currentProject?.project_id },
             }, { responseType: 'blob' });
             const url = window.URL.createObjectURL(new Blob([response.data]));
             const a = document.createElement('a');

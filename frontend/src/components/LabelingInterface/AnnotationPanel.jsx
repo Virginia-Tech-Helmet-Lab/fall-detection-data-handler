@@ -13,9 +13,14 @@ const AnnotationPanel = forwardRef(({
   currentFrame,
   currentTime,
   frameRate,
+  nFrames,
+  isPaused = true,
   duration,
   onBoundingBoxActivate,
-  isBoundingBoxActive
+  isBoundingBoxActive,
+  onAnnotationSaved,
+  notify,
+  onSeek
 }, ref) => {
   const { currentProject, updateProject } = useProject();
 
@@ -43,16 +48,22 @@ const AnnotationPanel = forwardRef(({
   const [temporalAnnotations, setTemporalAnnotations] = useState([]);
   const [bboxAnnotations, setBboxAnnotations] = useState([]);
   const [annotationLabel, setAnnotationLabel] = useState('');
-  const [startTime, setStartTime] = useState(null);
-  const [endTime, setEndTime] = useState(null);
   const [startFrame, setStartFrame] = useState(null);
   const [endFrame, setEndFrame] = useState(null);
+  const [confidence, setConfidence] = useState('certain');
+  const [notes, setNotes] = useState('');
+  const frameInfoReady = frameRate > 0 && nFrames > 0;
+  // Paired mode: every box label is also a contact label -> picking the label arms box drawing, and
+  // confirming the box saves label + box together (POST /api/contacts).
+  const pairedMode = bodyParts.length > 0 && bodyParts.every(p => eventTypes.includes(p));
+  const isContactLabel = (l) => pairedMode && bodyParts.includes(l);
+  const frameToTime = (f) => (frameRate > 0 ? f / frameRate : 0);
 
   // Annotation mode
   const [rangeMode, setRangeMode] = useState(false);
 
   // States for bounding box annotation
-  const [selectedBodyPart, setSelectedBodyPart] = useState('head');
+  const [selectedBodyPart, setSelectedBodyPart] = useState('');
 
   // Load label config from project
   useEffect(() => {
@@ -63,9 +74,8 @@ const AnnotationPanel = forwardRef(({
       }
       if (schema.body_parts) {
         setBodyParts(schema.body_parts);
-        if (schema.body_parts.length > 0) {
-          setSelectedBodyPart(schema.body_parts[0]);
-        }
+        setSelectedBodyPart(schema.body_parts.length > 0 ? schema.body_parts[0] : '');
+        if (schema.body_parts.length === 0 && isBoundingBoxActive) onBoundingBoxActivate(false, '');
       }
     } else {
       setEventTypes(DEFAULT_EVENT_TYPES);
@@ -179,18 +189,24 @@ const AnnotationPanel = forwardRef(({
     }
   };
 
-  const handleSetStart = () => {
-    setStartTime(currentTime);
-    setStartFrame(currentFrame);
-  };
+  const handleSetStart = () => isPaused && setStartFrame(currentFrame);
+  const handleSetEnd = () => isPaused && setEndFrame(currentFrame);
 
-  const handleSetEnd = () => {
-    setEndTime(currentTime);
-    setEndFrame(currentFrame);
-  };
+  // Reset in-progress range/notes when switching videos
+  useEffect(() => {
+    setStartFrame(null);
+    setEndFrame(null);
+    setNotes('');
+    setConfidence('certain');
+  }, [videoId]);
 
   const handleLabelChange = (e) => {
-    setAnnotationLabel(e.target.value);
+    const l = e.target.value;
+    setAnnotationLabel(l);
+    if (pairedMode) {
+      if (!rangeMode && isContactLabel(l)) onBoundingBoxActivate(true, l);
+      else onBoundingBoxActivate(false, '');
+    }
   };
 
   const handleSaveTemporalAnnotation = async () => {
@@ -198,20 +214,38 @@ const AnnotationPanel = forwardRef(({
       alert('Please select a label');
       return;
     }
+    if (!isPaused) {
+      alert('Pause on the frame before labeling');
+      return;
+    }
+    if (!rangeMode && isContactLabel(annotationLabel) &&
+        !window.confirm(`Save "${annotationLabel}" at frame ${currentFrame} WITHOUT a box?\n\n` +
+                        'Only do this if the body part is not visible. Otherwise drag a box on the video instead.')) {
+      return;
+    }
+    if (!annotatorName.trim()) {
+      alert('Enter your annotator name first (required for inter-rater reliability)');
+      return;
+    }
     if (rangeMode && (startFrame === null || endFrame === null)) {
       alert('Please set start and end frames');
       return;
     }
+    if (rangeMode && startFrame > endFrame) {
+      alert(`Start frame (${startFrame}) is after end frame (${endFrame})`);
+      return;
+    }
 
+    // Frames are authoritative; the server derives times from them.
     const payload = {
       video_id: videoId,
       label: annotationLabel,
-      annotator_name: annotatorName || null,
+      annotator_name: annotatorName.trim(),
+      confidence,
+      notes: notes.trim() || null,
     };
 
     if (rangeMode) {
-      payload.start_time = startTime;
-      payload.end_time = endTime;
       payload.start_frame = startFrame;
       payload.end_frame = endFrame;
     } else {
@@ -226,12 +260,21 @@ const AnnotationPanel = forwardRef(({
       });
 
       if (response.ok) {
+        const savedData = await response.clone().json().catch(() => ({}));
+        if (savedData.snapped_from != null && notify) {
+          notify(`Saved at frame ${savedData.frame_index}, the first frame of that picture (you were on ${savedData.snapped_from}, which repeats it).`);
+          onSeek && onSeek(savedData.frame_index);
+        }
+        const savedLabel = annotationLabel;
         setAnnotationLabel('');
-        setStartTime(null);
-        setEndTime(null);
         setStartFrame(null);
         setEndFrame(null);
+        setNotes('');
+        setConfidence('certain');
         fetchTemporalAnnotations();
+        onAnnotationSaved && onAnnotationSaved();
+        if (pairedMode) onBoundingBoxActivate(false, '');
+        void savedLabel;
       } else {
         const errorData = await response.json();
         alert(`Failed to save annotation: ${errorData.detail || 'Unknown error'}`);
@@ -263,7 +306,7 @@ const AnnotationPanel = forwardRef(({
   const handleDeleteBbox = async (bboxId) => {
     if (!window.confirm('Are you sure you want to delete this bounding box?')) return;
     try {
-      const response = await fetch(`${basePath}/api/delete-bbox/${bboxId}`);
+      const response = await fetch(`${basePath}/api/bbox-annotations/${bboxId}`, { method: 'DELETE' });
       if (response.ok) {
         setBboxAnnotations(prev => prev.filter(box => box.bbox_id !== bboxId));
       }
@@ -285,8 +328,20 @@ const AnnotationPanel = forwardRef(({
   };
 
   useImperativeHandle(ref, () => ({
-    fetchBboxAnnotations
+    fetchBboxAnnotations,
+    getContactMeta: () => ({ confidence, notes: notes.trim() || null }),
+    contactSaved: () => {
+      setAnnotationLabel('');
+      setNotes('');
+      setConfidence('certain');
+      fetchTemporalAnnotations();
+    },
   }));
+
+  // Switching to range mode (Fall) disarms box drawing
+  useEffect(() => {
+    if (pairedMode && rangeMode && isBoundingBoxActive) onBoundingBoxActivate(false, '');
+  }, [rangeMode]);
 
   return (
     <div className="annotation-panel">
@@ -349,11 +404,11 @@ const AnnotationPanel = forwardRef(({
       <div className="current-frame-info">
         <div className="frame-indicator">
           <span>Current Frame:</span>
-          <span>{currentFrame}</span>
+          <span>{frameInfoReady ? `${currentFrame} / ${nFrames - 1}` : '…'}</span>
         </div>
         <div className="frame-indicator">
           <span>Current Time:</span>
-          <span>{currentTime.toFixed(2)}s</span>
+          <span>{frameInfoReady ? `${frameToTime(currentFrame).toFixed(3)}s @ ${Number.isInteger(frameRate) ? frameRate : frameRate.toFixed(3)} fps` : '…'}</span>
         </div>
       </div>
 
@@ -415,30 +470,61 @@ const AnnotationPanel = forwardRef(({
               Set End {endFrame !== null ? `(${endFrame})` : "(Not Set)"}
             </button>
           </div>
-          {startTime !== null && (
+          {startFrame !== null && (
             <div className="frame-indicator start-frame">
               <span>Start:</span>
-              <span>{startTime.toFixed(2)}s (Frame {startFrame})</span>
+              <span>Frame {startFrame} ({frameToTime(startFrame).toFixed(3)}s)</span>
             </div>
           )}
-          {endTime !== null && (
+          {endFrame !== null && (
             <div className="frame-indicator end-frame">
               <span>End:</span>
-              <span>{endTime.toFixed(2)}s (Frame {endFrame})</span>
+              <span>Frame {endFrame} ({frameToTime(endFrame).toFixed(3)}s)</span>
             </div>
           )}
         </>
       )}
 
+      <div className="annotation-mode-toggle" title="Mark 'uncertain' when the contact frame or body part is ambiguous (occlusion, off-screen, blur)">
+        <button
+          className={`mode-btn ${confidence === 'certain' ? 'active' : ''}`}
+          onClick={() => setConfidence('certain')}
+          type="button"
+        >Certain</button>
+        <button
+          className={`mode-btn ${confidence === 'uncertain' ? 'active' : ''}`}
+          onClick={() => setConfidence('uncertain')}
+          type="button"
+        >Uncertain</button>
+      </div>
+
+      <div className="form-group">
+        <input
+          type="text"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          placeholder="Notes (optional, e.g. contact on chair, partly occluded)"
+          className="annotator-name-input"
+        />
+      </div>
+
       <button
         className="save-button"
         onClick={handleSaveTemporalAnnotation}
-        disabled={!annotationLabel || (rangeMode && (startFrame === null || endFrame === null))}
+        disabled={!frameInfoReady || !isPaused || !annotationLabel || !annotatorName.trim() || (rangeMode && (startFrame === null || endFrame === null))}
+        title={!annotatorName.trim() ? 'Enter your annotator name first' : !frameInfoReady ? 'Waiting for frame-accurate video' : !isPaused ? 'Pause on the contact frame to label' : ''}
       >
-        Save Annotation
+        {pairedMode && !rangeMode && isContactLabel(annotationLabel) ? 'Save without box' : 'Save Annotation'}
       </button>
 
-      {/* Bounding Box Annotation Section */}
+      {pairedMode ? (
+        <div className="bbox-instructions paired-help">
+          <p><strong>Contacts:</strong> pause on the contact frame → pick the label above → drag a tight box around
+             that body part → <kbd>Enter</kbd> to save. Label and box are saved together.</p>
+          {isBoundingBoxActive && <p>Drawing <strong>{annotationLabel}</strong> on frame {currentFrame}{!isPaused ? ' (pause first)' : ''}. <kbd>Esc</kbd> cancels; right-click a box to delete that contact.</p>}
+        </div>
+      ) : (
+      <>
       <h3>Bounding Box Annotation</h3>
       <div className="form-group">
         <label>Body Part:</label>
@@ -469,19 +555,28 @@ const AnnotationPanel = forwardRef(({
         )}
       </div>
 
+      {bodyParts.length === 0 && (
+        <p className="bbox-instructions">
+          This project defines no bounding-box body parts (not part of the impact protocol). Add one with + to draw boxes.
+        </p>
+      )}
       <button
         className={`bbox-button ${isBoundingBoxActive ? 'active' : ''}`}
         onClick={toggleBoundingBoxMode}
+        disabled={!selectedBodyPart}
       >
         {isBoundingBoxActive ? 'Disable' : 'Enable'} Bounding Box Mode
       </button>
 
       {isBoundingBoxActive && (
         <div className="bbox-instructions">
-          <p>Click and drag on the video to create a bounding box for "{selectedBodyPart}"</p>
+          <p>Drag a tight box around the <strong>{selectedBodyPart}</strong> on frame {currentFrame}
+             {!isPaused ? ' (pause first)' : ''}. Right-click a box to delete it.</p>
         </div>
       )}
 
+      </>
+      )}
     </div>
   );
 });

@@ -8,7 +8,7 @@ dependencies = [
     "uvicorn[standard]>=0.34.0",
     "python-multipart>=0.0.9",
     "sqlalchemy>=2.0.39",
-    "opencv-python>=4.11.0",
+    "opencv-python>=4.11.0,<4.13",  # 4.13.0 corrupts rawvideo AVI decoding (Le2i); see services/proxy.py
     "pillow>=11.0.0",
     "watchdog>=6.0.0",
     "httpx>=0.28.0",
@@ -21,6 +21,7 @@ label-dev = "label_software.cli:dev"
 label-serve = "label_software.cli:serve"
 label = "label_software.cli:serve"
 label-build = "label_software.cli:build"
+label-proxies = "label_software.cli:proxies"
 
 [build-system]
 requires = ["hatchling"]

@@ -6,6 +6,14 @@ from ..config import settings
 
 VIDEO_EXTENSIONS = {'.mp4', '.avi', '.mov', '.mkv', '.wmv'}
 NON_ANNOTATABLE_FORMATS = {'zip', 'csv', 'dcm', 'npy', 'fls', 'fpc', 'fls/fpc'}
+# Derived outputs that live inside raw dataset folders (e.g. robinovich/pose-yolo11/annotated_videos).
+# Importing a raw dataset must not pull these in.
+DERIVED_DIR_MARKERS = ('pose-yolo11', 'annotated_videos', 'benchmark-5model')
+
+
+def is_pose_overlay(name: str | None, path: str | None) -> bool:
+    """Skeleton-overlay renders hide the contact being labeled; label raw video instead."""
+    return bool((name and name.endswith('-pose-annotated')) or (path and 'annotated_videos' in path))
 
 
 def _get_catalog_conn() -> sqlite3.Connection:
@@ -55,6 +63,7 @@ def list_datasets(modality: str | None = None, domain: str | None = None) -> lis
             "fps": r["fps"],
             "primary_path": r["primary_path"],
             "is_annotatable": is_annotatable,
+            "is_pose_overlay": is_pose_overlay(r["name"], r["primary_path"]),
         })
     return results
 
@@ -113,8 +122,12 @@ def list_dataset_videos(dataset_id: int, page: int = 1, per_page: int = 50) -> d
         return {"videos": [], "total": 0, "page": page, "per_page": per_page}
 
     base_path = row["path"]
+    base_is_derived = any(m in base_path for m in DERIVED_DIR_MARKERS)
     all_videos = []
-    for root, _, files in os.walk(base_path):
+    for root, dirs, files in os.walk(base_path):
+        if not base_is_derived:
+            dirs[:] = [d for d in dirs if not any(m in d for m in DERIVED_DIR_MARKERS)]
+        dirs.sort()
         for f in sorted(files):
             if os.path.splitext(f)[1].lower() in VIDEO_EXTENSIONS:
                 full_path = os.path.join(root, f)

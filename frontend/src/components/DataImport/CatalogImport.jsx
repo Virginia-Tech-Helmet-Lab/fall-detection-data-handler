@@ -57,7 +57,7 @@ const CatalogImport = ({ projectId, onSuccess, onError, setMessage }) => {
         }
     };
 
-    const handleImportAll = async () => {
+    const handleImportAll = async (allowPoseOverlay = false) => {
         if (!selectedDataset || !projectId) {
             setMessage && setMessage('Please select a project first');
             return;
@@ -68,6 +68,7 @@ const CatalogImport = ({ projectId, onSuccess, onError, setMessage }) => {
                 dataset_id: selectedDataset.id,
                 project_id: projectId,
                 import_all: true,
+                allow_pose_overlay: allowPoseOverlay,
             });
             const data = response.data;
             setMessage && setMessage(
@@ -75,6 +76,15 @@ const CatalogImport = ({ projectId, onSuccess, onError, setMessage }) => {
             );
             if (onSuccess) onSuccess();
         } catch (err) {
+            const detail = err.response?.data?.detail;
+            if (detail?.code === 'pose_overlay') {
+                setImporting(false);
+                if (window.confirm(`${detail.message}\n\nImport the overlay videos anyway?`)) {
+                    return handleImportAll(true);
+                }
+                return;
+            }
+            if (typeof detail === 'string') setMessage && setMessage(detail);
             console.error('Error importing from catalog:', err);
             if (onError) onError(err);
         } finally {
@@ -159,7 +169,7 @@ const CatalogImport = ({ projectId, onSuccess, onError, setMessage }) => {
                 </div>
                 <button
                     className="import-all-btn"
-                    onClick={handleImportAll}
+                    onClick={() => handleImportAll()}
                     disabled={importing || !projectId || videoTotal === 0}
                 >
                     {importing ? (

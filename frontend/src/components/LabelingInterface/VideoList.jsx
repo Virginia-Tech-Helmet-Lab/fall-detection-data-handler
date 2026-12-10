@@ -3,7 +3,7 @@ import apiClient from '../../api/client';
 import './VideoList.css';
 import { FaVideo, FaFolder, FaChevronLeft, FaChevronRight, FaDatabase } from 'react-icons/fa';
 
-const VideoList = ({ onVideoSelect, projectId }) => {
+const VideoList = ({ onVideoSelect, projectId, refreshKey = 0 }) => {
     const [videos, setVideos] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
@@ -11,6 +11,7 @@ const VideoList = ({ onVideoSelect, projectId }) => {
     const [totalPages, setTotalPages] = useState(1);
     const [total, setTotal] = useState(0);
     const perPage = 50;
+    const [flaggedOnly, setFlaggedOnly] = useState(false);
 
     useEffect(() => {
         const fetchVideos = async () => {
@@ -20,6 +21,7 @@ const VideoList = ({ onVideoSelect, projectId }) => {
                 if (projectId) params.append('project_id', projectId);
                 params.append('page', page);
                 params.append('per_page', perPage);
+                if (flaggedOnly) params.append('flagged', 'true');
 
                 const response = await apiClient.get(`/api/videos?${params}`);
                 setVideos(response.data.videos || []);
@@ -34,7 +36,7 @@ const VideoList = ({ onVideoSelect, projectId }) => {
             }
         };
         fetchVideos();
-    }, [projectId, page]);
+    }, [projectId, page, refreshKey, flaggedOnly]);
 
     return (
         <div className="video-list">
@@ -58,6 +60,11 @@ const VideoList = ({ onVideoSelect, projectId }) => {
                 </div>
             )}
 
+            <div className="flag-filter">
+                <input id="flagged-only" type="checkbox" checked={flaggedOnly}
+                       onChange={(e) => { setFlaggedOnly(e.target.checked); setPage(1); }} />
+                <label htmlFor="flagged-only">Flagged only</label>
+            </div>
             <ul className="video-items">
                 {videos.map(video => (
                     <li key={video.video_id} className={`video-item ${video.status}`}>
@@ -67,6 +74,11 @@ const VideoList = ({ onVideoSelect, projectId }) => {
                                     {video.source_type === 'catalog' ? <FaDatabase /> : <FaVideo />}
                                     {' '}{video.filename}
                                 </div>
+                                {video.flagged || video.notes ? (
+                                    <div className="video-note-line" title={video.notes || ''}>
+                                        {video.flagged ? '⚑ ' : '📝 '}{(video.notes || 'flagged').slice(0, 60)}
+                                    </div>
+                                ) : null}
                                 <div className="video-specs">
                                     {video.resolution && `${video.resolution}, `}
                                     {video.framerate && `${video.framerate} fps`}

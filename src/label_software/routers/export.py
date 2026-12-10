@@ -14,6 +14,8 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Video, TemporalAnnotation, BoundingBoxAnnotation
 from ..schemas import ExportRequest, MLDatasetRequest
+from ..services.annotation import annotation_to_dict
+from ..services.proxy import FRAME_INDEX_BASIS
 
 router = APIRouter()
 
@@ -39,62 +41,85 @@ def export_annotations_get(db: Session = Depends(get_db)):
 
 
 @router.get("/export/stats")
-def get_export_stats(db: Session = Depends(get_db)):
+def get_export_stats(project_id: int | None = None, db: Session = Depends(get_db)):
+    videos = db.query(Video)
+    if project_id:
+        videos = videos.filter_by(project_id=project_id)
+    video_ids = [v.video_id for v in videos.with_entities(Video.video_id)]
+    temporal = db.query(TemporalAnnotation).filter(TemporalAnnotation.video_id.in_(video_ids))
+    bboxes = db.query(BoundingBoxAnnotation).filter(BoundingBoxAnnotation.video_id.in_(video_ids))
     return {
-        'confirmedVideos': db.query(Video).filter_by(status='confirmed').count(),
-        'totalVideos': db.query(Video).count(),
-        'fallEvents': db.query(TemporalAnnotation).filter_by(label='Fall').count(),
-        'totalAnnotations': db.query(TemporalAnnotation).count(),
-        'boundingBoxes': db.query(BoundingBoxAnnotation).count(),
+        'confirmedVideos': videos.filter_by(status='confirmed').count(),
+        'totalVideos': len(video_ids),
+        'labeledVideos': temporal.with_entities(TemporalAnnotation.video_id).distinct().count(),
+        'fallEvents': temporal.filter_by(label='Fall').count(),
+        'totalAnnotations': temporal.count(),
+        'boundingBoxes': bboxes.count(),
     }
+
+
+def _video_dict(video: Video) -> dict:
+    return {
+        'video_id': video.video_id, 'filename': video.filename,
+        'catalog_path': video.catalog_path, 'catalog_dataset_id': video.catalog_dataset_id,
+        'resolution': video.resolution, 'framerate': video.framerate,
+        'n_frames': video.n_frames, 'duration': video.duration, 'status': video.status,
+        'video_notes': video.notes, 'flagged': bool(video.flagged),
+    }
+
+
+CSV_COLUMNS = ['video_id', 'filename', 'catalog_path', 'resolution', 'framerate', 'n_frames', 'duration',
+               'video_notes', 'flagged',
+               'annotation_type', 'label', 'frame_index', 'start_frame', 'end_frame', 'start_time', 'end_time',
+               'confidence', 'notes', 'x', 'y', 'width', 'height', 'part_label', 'coordinate_space', 'annotator_name',
+               'created_at']
 
 
 @router.post("/export")
 def export_data(body: ExportRequest, db: Session = Depends(get_db)):
+    """Export annotations. options.project_id scopes to one project (recommended);
+    options.onlyConfirmed limits to review-confirmed videos."""
     video_query = db.query(Video)
+    project_id = body.options.get('project_id')
+    if project_id:
+        video_query = video_query.filter_by(project_id=project_id)
     if body.options.get('onlyConfirmed', True):
         video_query = video_query.filter_by(status='confirmed')
-    videos = video_query.all()
+    videos = video_query.order_by(Video.video_id).all()
 
     if body.format == 'json':
         export = []
         for video in videos:
-            vd = {
-                'video_id': video.video_id, 'filename': video.filename,
-                'resolution': video.resolution, 'framerate': video.framerate,
-                'duration': video.duration, 'status': video.status,
-                'temporal_annotations': [{
-                    'label': a.label, 'frame_index': a.frame_index,
-                    'start_time': a.start_time, 'end_time': a.end_time,
-                    'start_frame': a.start_frame, 'end_frame': a.end_frame, 'annotator_name': a.annotator_name,
-                } for a in db.query(TemporalAnnotation).filter_by(video_id=video.video_id).all()],
-                'bounding_box_annotations': [{
-                    'frame_index': b.frame_index, 'x': b.x, 'y': b.y,
-                    'width': b.width, 'height': b.height,
-                    'part_label': b.part_label, 'annotator_name': b.annotator_name,
-                } for b in db.query(BoundingBoxAnnotation).filter_by(video_id=video.video_id).all()],
-            }
+            vd = _video_dict(video)
+            vd['frame_index_basis'] = FRAME_INDEX_BASIS
+            vd['temporal_annotations'] = [
+                annotation_to_dict(a)
+                for a in db.query(TemporalAnnotation).filter_by(video_id=video.video_id).all()
+            ]
+            vd['bounding_box_annotations'] = [{
+                'frame_index': b.frame_index, 'x': b.x, 'y': b.y,
+                'width': b.width, 'height': b.height,
+                'part_label': b.part_label, 'annotator_name': b.annotator_name,
+                'coordinate_space': b.coordinate_space or 'legacy_display_pixels',
+                'temporal_annotation_id': b.temporal_annotation_id,
+            } for b in db.query(BoundingBoxAnnotation).filter_by(video_id=video.video_id).all()]
             export.append(vd)
         return export
 
     elif body.format == 'csv':
         output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(['video_id', 'filename', 'resolution', 'framerate', 'duration',
-                         'annotation_type', 'label', 'start_time', 'end_time',
-                         'start_frame', 'end_frame', 'frame_index', 'x', 'y',
-                         'width', 'height', 'part_label', 'annotator_name'])
+        writer = csv.DictWriter(output, fieldnames=CSV_COLUMNS, extrasaction='ignore')
+        writer.writeheader()
         for video in videos:
+            base = _video_dict(video)
             for a in db.query(TemporalAnnotation).filter_by(video_id=video.video_id).all():
-                writer.writerow([video.video_id, video.filename, video.resolution,
-                                 video.framerate, video.duration, 'temporal',
-                                 a.label, a.start_time, a.end_time, a.start_frame, a.end_frame,
-                                 '', '', '', '', '', '', a.annotator_name])
+                writer.writerow({**base, 'annotation_type': 'temporal', **annotation_to_dict(a)})
             for b in db.query(BoundingBoxAnnotation).filter_by(video_id=video.video_id).all():
-                writer.writerow([video.video_id, video.filename, video.resolution,
-                                 video.framerate, video.duration, 'bounding_box',
-                                 '', '', '', '', '', b.frame_index, b.x, b.y,
-                                 b.width, b.height, b.part_label, b.annotator_name])
+                writer.writerow({**base, 'annotation_type': 'bounding_box', 'frame_index': b.frame_index,
+                                 'x': b.x, 'y': b.y, 'width': b.width, 'height': b.height,
+                                 'part_label': b.part_label, 'annotator_name': b.annotator_name,
+                                 'coordinate_space': b.coordinate_space or 'legacy_display_pixels',
+                                 'created_at': b.created_at.isoformat() if b.created_at else None})
         output.seek(0)
         return Response(content=output.getvalue(), media_type="text/csv",
                         headers={"Content-Disposition": "attachment; filename=export.csv"})

@@ -1,5 +1,33 @@
 export const LABEL_TEMPLATES = [
   {
+    id: 'impact_contacts',
+    name: 'Impact Contacts',
+    description: 'Every sequential ground contact, labelled at its first contact frame (Le2i-compatible parts) + Fall range',
+    schema: {
+      event_types: [
+        'head',
+        'left_shoulder', 'right_shoulder',
+        'left_elbow', 'right_elbow',
+        'left_hand', 'right_hand',
+        'left_hip', 'right_hip',
+        'left_knee', 'right_knee',
+        'back', 'other_contact',
+        'Fall',
+        'EXCLUDE_no_fall', 'EXCLUDE_contact_not_visible', 'EXCLUDE_other',
+      ],
+      // One box per contact, same frame and same label as the contact (source-video pixels).
+      body_parts: [
+        'head',
+        'left_shoulder', 'right_shoulder',
+        'left_elbow', 'right_elbow',
+        'left_hand', 'right_hand',
+        'left_hip', 'right_hip',
+        'left_knee', 'right_knee',
+        'back', 'other_contact',
+      ],
+    },
+  },
+  {
     id: 'fall_detection',
     name: 'Fall Detection',
     description: 'Standard fall detection with 7 body keypoints',

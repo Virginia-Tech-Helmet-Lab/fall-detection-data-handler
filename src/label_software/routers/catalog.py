@@ -50,6 +50,16 @@ def import_from_catalog(req: CatalogImportRequest, db: Session = Depends(get_db)
     if not ds:
         raise HTTPException(404, "Dataset not found in catalog")
 
+    # One dataset per project: publish writes under a single catalog dataset.
+    if project.catalog_dataset_id and project.catalog_dataset_id != req.dataset_id:
+        raise HTTPException(400, f"Project is already linked to catalog dataset '{project.catalog_dataset_name}'. "
+                                 "Create a separate project for each dataset.")
+    primary = catalog_svc.get_primary_path(req.dataset_id)
+    if catalog_svc.is_pose_overlay(ds["name"], primary) and not req.allow_pose_overlay:
+        raise HTTPException(400, {"code": "pose_overlay",
+                                  "message": f"'{ds['name']}' contains skeleton-overlay renders, which hide "
+                                             "ground contact. Import the raw video dataset instead."})
+
     # Determine which files to import
     if req.import_all:
         result = catalog_svc.list_dataset_videos(req.dataset_id, page=1, per_page=100_000)
@@ -99,7 +109,8 @@ def import_from_catalog(req: CatalogImportRequest, db: Session = Depends(get_db)
     # Update project
     project.catalog_dataset_id = req.dataset_id
     project.catalog_dataset_name = ds["name"]
-    project.total_videos = db.query(Video).filter_by(project_id=req.project_id).count() + imported
+    db.flush()
+    project.total_videos = db.query(Video).filter_by(project_id=req.project_id).count()
     project.last_activity = datetime.utcnow()
 
     db.commit()

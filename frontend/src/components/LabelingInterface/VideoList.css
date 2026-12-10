@@ -243,3 +243,6 @@
     margin-top: 10px;
     color: var(--vt-text-tertiary);
 }
+
+.video-note-line { font-size: 0.78rem; color: #b36b00; margin-top: 2px; }
+.flag-filter { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; padding: 4px 8px; }

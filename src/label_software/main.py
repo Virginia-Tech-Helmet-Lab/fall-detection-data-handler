@@ -18,7 +18,7 @@ async def lifespan(app: FastAPI):
     os.makedirs(settings.upload_folder, exist_ok=True)
     os.makedirs(settings.preview_dir, exist_ok=True)
     os.makedirs(settings.thumbnail_cache, exist_ok=True)
-    os.makedirs(settings.transcode_cache, exist_ok=True)
+    os.makedirs(settings.proxy_cache, exist_ok=True)
     os.makedirs(os.path.dirname(settings.database_url.replace("sqlite:///", "")), exist_ok=True)
     init_db(settings.database_url)
     yield

@@ -127,8 +127,14 @@ export const ProjectProvider = ({ children }) => {
         }
     }, []);
 
+    // Restore the last selected project after a reload, so a refresh mid-session doesn't
+    // silently drop the project filter and label set.
     useEffect(() => {
-        fetchProjects();
+        fetchProjects().then((list) => {
+            const savedId = localStorage.getItem('currentProjectId');
+            const saved = savedId && (list || []).find(p => String(p.project_id) === savedId);
+            if (saved) setCurrentProject(prev => prev || saved);
+        });
     }, [fetchProjects]);
 
     const value = {
